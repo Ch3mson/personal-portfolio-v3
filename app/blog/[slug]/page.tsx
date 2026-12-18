@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MDXRemote } from "next-mdx-remote/rsc";
-import { getAllPostSlugs, getPostBySlug } from "@/lib/mdx";
+import { formatPostDate, getAllPostSlugs, getPostBySlug } from "@/lib/mdx";
 
 export async function generateStaticParams() {
   const slugs = getAllPostSlugs();
@@ -67,16 +67,12 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
           <div className="flex flex-col gap-2">
             <h1 className="font-semibold text-2xl font-serif text-primary">{meta.title}</h1>
             <p className="text-sm text-muted-foreground">
-              {new Date(meta.date).toLocaleDateString("en-US", {
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-              })}
+              {formatPostDate(meta.date)}
             </p>
           </div>
 
           {/* Post content */}
-          <article className="prose prose-invert max-w-none prose-headings:font-serif prose-headings:text-primary prose-p:text-foreground prose-a:text-primary prose-a:underline prose-strong:text-foreground">
+          <article className="prose prose-invert max-w-none prose-headings:font-serif prose-headings:text-primary prose-p:text-foreground prose-a:text-primary prose-a:underline prose-strong:text-foreground prose-blockquote:not-italic prose-blockquote:font-normal prose-blockquote:text-foreground prose-blockquote:border-l-2 prose-blockquote:border-muted-foreground">
             <MDXRemote source={content} />
           </article>
         </div>
