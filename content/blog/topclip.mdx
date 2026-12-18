@@ -1,6 +1,65 @@
 ---
-title: "The most impressive thing I've ever built"
-date: "2026-08-20"
+title: "How I built an AI clipping SAAS within 2 weeks to support thousands of paying users"
+date: "2026-08-24"
 description: ""
 ---
 
+You may have heard of AI clipping tools, most famously OpusClip. The product is extremely simple to use: paste in a YouTube URL, select filters/captions, and post the outputted videos on Reels or TikTok. Building the infrastructure behind it was no trivial task, as every step was prone to unexpected errors and required large amounts of compute. It also required several hours of system design planning, testing, and debugging on docs that weren't intended to support your use case.
+
+## Context
+
+In my trial, I was given a codebase with dozens of Python files, each with over 3000 lines of code, for a FastAPI server. Similarly, the Vite app had an App.tsx with over 5000 lines, and used a switch statement to append strings of `"/{slug}"` to the URL for navigation. So the person who coded this had never heard of the window class in the browser, nor React Router. As you read this blog, keep in mind that I was dealing with thousands of lines of slop. Furthermore, I had CS251, CS241, and Math239 finals coming up, and I did not have any time to study for those.
+
+The models helping me code at this time were Sonnet/Opus 4.1, so they were actually stupid at finding documentation, as web search at the time was terrible.
+
+## Architecture
+
+### Initial System
+
+Initial designs by the previous engineer would completely explode if there were more than 2 simultaneous video processing jobs. We initially stress-tested processing two videos and upgraded to a c6a.8xlarge instance, which jumped straight to 99% CPU usage the moment it started a job. Furthermore, data center IP addresses are completely blocked by YouTube to prevent users from downloading their videos. Hence, yt-dlp would return 403 errors, resulting in a failure on all video jobs. Thousands of lines were written that only worked locally, but once deployed on prod, nothing worked.
+
+### Redesign
+
+If you were to ask Opus 4.1 at the time, it would tell you to build some sort of horizontal scaling contraption with Kubernetes and EC2s, and to somehow handle all the communication and SSEs/webhooks/websockets between them. Straight up bullshit. Furthermore, it had no clue how YouTube's bot detection service worked, and told you that it was unethical to download YouTube videos because it was against TOS. Regardless, I had to find workarounds.
+
+## YouTube downloading service
+
+Luckily, I had been buying proxies for sneaker botting since high school, so this intuition led me to purchasing a pool of 100 rotating residential proxy IP addresses. Simply (not really), run the yt-dlp Python SDK with a proxy to download a YouTube video.
+
+Issues and fixes:
+
+- You must add multiple retries and proxies to each download attempt in case of a throttle or 403 error. Sometimes downloads would drop from MB/s to KB/s, resulting in download times of possibly hours. You must build a mechanism to detect this drop over a certain period, and retry with another proxy.
+- You don't want to be downloading 100 Joe Rogan podcasts per day, so you must implement a video length checker via the YouTube API to prevent videos longer than 90 minutes from being downloaded.
+- Since MrBeast videos are constantly being clipped, use a video download history table as a cache to avoid re-downloads.
+- The yt-dlp Python SDK had terrible documentation. You had to clone their repo to use a CLI → Python SDK parameter translator to get the resolution, video buffers, video formats, etc. correct. In fact, there were times where the service completely broke and I had to go to their Discord server to discover a hidden flag to resolve 403s.
+
+## Whisper & Highlight Detection
+
+Downloaded YouTube videos from the yt-dlp service can now be found in the Modal Volume. Given the filepath from the previous sandbox, take this file and apply Whisper to obtain a transcription. Then pass this transcript to GPT-4o/Gemini 2.5 to give you a structured output on which clips to trim.
+
+Issues and fixes:
+
+- Whisper on an hour-long video takes forever. Use GPU acceleration by attaching a GPU to the sandbox to make it fast.
+- There were several GPU configuration issues. A script that works on your MacBook will crash the sandbox. Luckily, on Modal, by decoupling each step of the process, you can quickly test and iterate on changes.
+
+## FFmpeg trimming, cropping, scaling
+
+Now that you have the 'interesting' timestamps, pass the beginning/end timestamps for the full video, and apply the functions to snip these parts of the video into individual, smaller clips. Then upload these to the Modal Volume.
+
+## Face detection and zooming
+
+A still camera frame is boring. To apply zooming in and out to make it more interesting, I used a YOLO11 face detection model on a frame for every 2 seconds of the video to determine whether it should be completely zoomed out or zoomed in. For example, if there are &gt;= 2 or 0 faces, zoom out. Otherwise, zoom in if there is 1 face. Note that the zoom is towards a face, so take the coordinate of a face and apply a 1.2x zoom while ensuring the entire video stays fully in frame without showing black bars (or it will crash the entire program).
+
+## Captions
+
+The only reliable SDK that creates captions similar to TikTok is called PyCaps. It applies Whisper to create a transcript, and shows the text on screen based on the durations of each segment. It's a pretty neat algorithm, but applying padding and the exact coordinates you want on the screen was a pain. You just have to keep trial-and-erroring until it feels right, for each aspect ratio and font positioning.
+
+## Serving Clips
+
+Each successful clip is saved onto a CDN on Mux, and a row referencing its URL was saved onto a clips table. This ensures that users around the world can view their videos right away, instead of seeing a 30 second blank preview.
+
+## From 99% CPU usage to &lt; 1%
+
+At the time, Modal sandboxes were primarily used for inference and other GPU intensive applications. When I went through their Slack channels to find examples, there were none using FFmpeg. So this entire process was a calculated bet on Modal's infrastructure to handle exactly what I needed. And thanks to their talented engineering team, it all worked out in the end. However, there were several installation and compatibility issues when migrating my macOS scripts to their Linux environment.
+
+By offloading all of these FFmpeg and Whisper tasks onto a decoupled and horizontally scalable service, these video jobs were significantly easier to test, and allowed the EC2 instance to be downscaled from an 8xlarge to an xlarge. Lastly, the time in which it took jobs to complete went from &gt; 40 minutes to &lt; 12 minutes on average.

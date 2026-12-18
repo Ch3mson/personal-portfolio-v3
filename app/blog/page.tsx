@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getAllPosts } from "@/lib/mdx";
+import { formatPostDate, getAllPosts } from "@/lib/mdx";
 
 export default function Blog() {
   const posts = getAllPosts();
@@ -50,11 +50,7 @@ export default function Blog() {
                       {post.title}
                     </span>
                     <span className="text-sm text-muted-foreground">
-                      {new Date(post.date).toLocaleDateString("en-US", {
-                        year: "numeric",
-                        month: "long",
-                        day: "numeric",
-                      })}
+                      {formatPostDate(post.date)}
                     </span>
                   </Link>
                 </li>
